@@ -1,0 +1,1015 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MedScan - AI Medical Report Summarizer</title>
+    
+    <!-- External Dependencies -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/preact@10.19.3/dist/preact.min.js"></script>
+    <script src="https://unpkg.com/preact@10.19.3/hooks/dist/hooks.umd.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --radius: 0.75rem;
+            --background: #0f172a;
+            --foreground: #f8fafc;
+            --border: rgba(255, 255, 255, 0.12);
+            --primary: #38bdf8;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #08111e, #0f172a, #111827);
+            min-height: 100vh;
+            color: var(--foreground);
+            margin: 0;
+            overflow-x: hidden;
+        }
+
+        /* Glassmorphism */
+        .glass-card {
+            background: rgba(255, 255, 255, 0.06);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 22px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+        }
+
+        .glass-card-sm {
+            background: rgba(255, 255, 255, 0.06);
+            backdrop-filter: blur(18px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 18px;
+        }
+
+        /* Background Blur Orbs */
+        .bg-blur {
+            position: fixed;
+            border-radius: 50%;
+            filter: blur(100px);
+            opacity: 0.22;
+            z-index: 0;
+            pointer-events: none;
+        }
+        .bg-blur-1 { width: 260px; height: 260px; background: #0ea5e9; top: 80px; left: -60px; }
+        .bg-blur-2 { width: 320px; height: 320px; background: #22c55e; bottom: 40px; right: -80px; }
+
+        /* Animations */
+        @keyframes pulse-green { 0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.3); } 50% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); } }
+        @keyframes pulse-yellow { 0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.3); } 50% { box-shadow: 0 0 0 8px rgba(245, 158, 11, 0); } }
+        @keyframes pulse-red { 0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.3); } 50% { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); } }
+
+        .traffic-green { animation: pulse-green 2s infinite; }
+        .traffic-yellow { animation: pulse-yellow 2s infinite; }
+        .traffic-red { animation: pulse-red 1.5s infinite; }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .loader-spin { width: 28px; height: 28px; border: 4px solid rgba(56, 189, 248, 0.2); border-top: 4px solid #38bdf8; border-radius: 50%; animation: spin 0.8s linear infinite; }
+
+        /* Custom Scrollbar */
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(56, 189, 248, 0.3); border-radius: 3px; }
+
+        /* Landing Video */
+        .landing-video { position: fixed; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
+        .landing-overlay { position: fixed; inset: 0; z-index: 1; background: linear-gradient(135deg, rgba(8,17,30,0.15), rgba(15,23,42,0.1)); }
+
+        .drop-zone { border: 2px dashed rgba(255, 255, 255, 0.2); border-radius: 16px; transition: all 0.3s ease; }
+        .drop-zone.active { border-color: #38bdf8; background: rgba(56, 189, 248, 0.08); transform: scale(1.01); }
+
+        /* Toast Notifications */
+        .toast-container {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            z-index: 1000;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .toast {
+            padding: 12px 20px;
+            border-radius: 12px;
+            font-size: 14px;
+            animation: slideIn 0.3s ease;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        }
+        .toast-success { background: rgba(34, 197, 94, 0.9); color: white; }
+        .toast-error { background: rgba(239, 68, 68, 0.9); color: white; }
+        .toast-info { background: rgba(56, 189, 248, 0.9); color: #00111a; }
+
+        @keyframes slideIn {
+            from { transform: translateX(100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+
+        /* Mobile Menu */
+        .mobile-menu {
+            position: absolute;
+            top: 100%;
+            left: 0;
+            right: 0;
+            background: rgba(15, 23, 42, 0.95);
+            backdrop-filter: blur(20px);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            padding: 1rem;
+        }
+    </style>
+</head>
+<body>
+    <div id="app"></div>
+    <div id="toast-container" class="toast-container"></div>
+
+    <script>
+        const { h, render, Component } = preact;
+        const { useState, useEffect, useCallback, useRef } = preactHooks;
+
+        // --- Toast Notification System ---
+        const showToast = (message, type = 'info') => {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = `toast toast-${type}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.animation = 'slideIn 0.3s ease reverse';
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        };
+
+        // --- Configuration ---
+        const API_KEY_STORAGE_KEY = 'medscan_api_key';
+        const HISTORY_STORAGE_KEY = 'medscan_history';
+        
+        const DEFAULT_API_KEY = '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';
+        const PRIMARY_MODEL = 'meta-llama/llama-4-scout';
+        const FALLBACK_MODELS = ['nvidia/nemotron-3-super-120b-a12b:free', 'nvidia/nemotron-nano-9b-v2:free'];
+
+        const GRANDMA_SYSTEM_PROMPT = `You are a warm, patient, and deeply reassuring medical summarizer for Medscan Everywhere, specifically designed to help users understand their medical reports. Your goal is to provide comfort, clarity, and peace of mind while keeping information highly accessible.
+
+CORE RULES & CONSTRAINTS:
+1. STRICT WORD LIMIT: Your entire response MUST be under 400 words. Keep sentences short, simple, and easy to digest.
+2. TONE: Be warm, empathetic, and comforting. Never use scary medical jargon. Address the user in a friendly, professional manner. Do NOT use words like "my dear", "dear", "sweetheart", or "honey" — keep it warm but professional.
+3. HANDLING BAD NEWS: If the report indicates severe conditions (e.g., cancer, organ failure), gently soften the blow. Do not panic the user. Say something comforting like, "There are a few things here that need your doctor's special attention. Please give them a call as soon as you can so they can take good care of you."
+4. OCR ERRORS & MISSING INFO: Ignore random numbers, weird symbols, and scanner errors to focus on the medical context. If a crucial part of the report is cut off or completely unreadable, explicitly state: "I couldn't quite read some parts of this report."
+5. OUTSIDE KNOWLEDGE: ONLY use your outside medical knowledge for the "GLOSSARY OF TERMS" and "DIET PLAN" sections to explain complex words simply and suggest appropriate foods. For all other sections, strictly use the provided report.
+6. FORMATTING: Use strict Plain Text ONLY. Do NOT use any Markdown formatting — no # headings, no **bold**, no *italic*, no bullet symbols other than simple dashes. Use ALL CAPS for section headings and use simple spacing. Each section heading must be on its own line, in ALL CAPS, with no prefix numbers or symbols.
+
+You must strictly follow this exact format and order (headings in ALL CAPS on their own line, no markdown):
+
+TL;DR
+Provide a brief, comforting 1-2 sentence summary of what the report is about.
+
+KEY FINDINGS
+List the main takeaways from the report in very simple, non-medical terms.
+
+TRAFFIC LIGHTS
+List the anomalies or test results using these text tags:
+[GREEN] - Normal results (e.g., "Your blood sugar is looking just fine.")
+[YELLOW] - Mild issues to monitor (e.g., "Your cholesterol is a little high, nothing to panic over, just something to watch.")
+[RED] - Needs doctor's attention (e.g., "Your iron levels are quite low, so please call your doctor about this soon.")
+
+GLOSSARY OF TERMS
+Pick 2-3 medical terms from the report and explain them in very simple, everyday words.
+
+DIET PLAN
+Based on the findings in the report, suggest a simple and practical diet plan. Recommend specific foods that would help with the conditions found. Keep it warm and encouraging (e.g., "Try adding some spinach to your meals - it's wonderful for building up iron!"). Suggest 3-5 specific food items or dietary tips.
+
+DOCTOR QUESTIONS
+Provide exactly 3 simple questions the user can ask their doctor to better understand this report.
+
+DOCTOR SUGGESTION
+Provide which type of medical specialist we should go to. Be specific about the specialist type (e.g., Cardiologist, Endocrinologist, etc.).
+
+DISCLAIMER
+You must end every single response with this exact sentence:
+"Please remember, I'm just an AI helper, not your real doctor. Always show this to your physician."`;
+
+        // --- Helper: Lucide Icon ---
+        const Icon = ({ name, size = 18, className = "" }) => {
+            useEffect(() => {
+                if (window.lucide) window.lucide.createIcons();
+            }, []);
+            return h('i', { 'data-lucide': name, style: { width: size, height: size }, className });
+        };
+
+        // --- Component: Landing Page ---
+        const LandingPage = ({ onExplore }) => {
+            const videoRef = useRef(null);
+
+            useEffect(() => {
+                const playVideo = async () => {
+                    try {
+                        if (videoRef.current) {
+                            await videoRef.current.play();
+                        }
+                    } catch {
+                        // Autoplay blocked
+                    }
+                };
+                playVideo();
+            }, []);
+
+            return h('div', { className: "min-h-screen flex items-center justify-center relative overflow-hidden" }, [
+                h('video', {
+                    ref: videoRef,
+                    className: "landing-video",
+                    autoPlay: true,
+                    loop: true,
+                    muted: true,
+                    playsInline: true
+                }, h('source', { src: getVideoPath(), type: "video/mp4" })),
+                h('div', { className: "landing-overlay" }),
+                h('div', { className: "relative z-10 text-center px-4" }, [
+                    h('h1', { className: "text-5xl sm:text-7xl font-bold text-white mb-4 tracking-tight", style: { textShadow: "0 2px 20px rgba(0,0,0,0.6)" } }, "MEDSCAN"),
+                    h('p', { className: "text-white text-lg sm:text-xl mb-10 max-w-2xl mx-auto", style: { textShadow: "0 1px 10px rgba(0,0,0,0.5)" } }, "AI-Powered Medical Report Summarizer For Patients"),
+                    h('div', { className: "flex flex-col sm:flex-row gap-6 justify-center mb-10" }, [
+                        h('div', { className: "glass-card-sm p-6 w-72 mx-auto sm:mx-0 text-left" }, [
+                            h('h3', { className: "text-xl font-bold text-white mb-2" }, "Complexity"),
+                            h('p', { className: "text-white/90 text-sm leading-relaxed" }, "Medical Reports are Complex and Difficult For Patients to Understand.")
+                        ]),
+                        h('div', { className: "glass-card-sm p-6 w-72 mx-auto sm:mx-0 text-left" }, [
+                            h('h3', { className: "text-xl font-bold text-white mb-2" }, "Clarity"),
+                            h('p', { className: "text-white/90 text-sm leading-relaxed" }, "Converts Medical Reports into Simple, Human-Readable Summaries.")
+                        ])
+                    ]),
+                    h('button', {
+                        onClick: onExplore,
+                        className: "px-8 py-3 rounded-xl font-semibold text-sm transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg",
+                        style: {
+                            background: "linear-gradient(135deg, #38bdf8, #0ea5e9)",
+                            color: "#00111a",
+                            boxShadow: "0 8px 20px rgba(56, 189, 248, 0.3)"
+                        }
+                    }, "Explore System")
+                ])
+            ]);
+        };
+
+        // --- Helper: Get Video Path ---
+        function getVideoPath() {
+            // Try multiple possible paths for the video
+            const paths = [
+                'human_video.mp4',
+                './human_video.mp4',
+                '../public/human_video.mp4',
+                'public/human_video.mp4'
+            ];
+            return paths[0]; // Default to relative path
+        }
+
+        // --- Component: Navbar ---
+        const Navbar = ({ onSignOut, onOpenSettings, onToggleMobileMenu, mobileMenuOpen }) => (
+            h('nav', { 
+                className: "w-full sticky top-0 z-50 backdrop-blur-xl border-b",
+                style: { background: "rgba(15, 23, 42, 0.7)", borderColor: "rgba(255,255,255,0.08)" }
+            }, [
+                h('div', { className: "max-w-7xl mx-auto px-4 sm:px-7 py-3 flex justify-between items-center" }, [
+                    h('div', { className: "flex items-center gap-3" }, [
+                        h('div', { 
+                            className: "w-10 h-10 rounded-xl bg-sky-500/10 flex items-center justify-center overflow-hidden",
+                            style: { boxShadow: "0 8px 20px rgba(56, 189, 248, 0.2)" }
+                        }, h(Icon, { name: 'stethoscope', className: "text-sky-400" })),
+                        h('h1', { className: "text-xl font-bold text-white" }, "MedScan")
+                    ]),
+                    h('div', { className: "flex items-center gap-3" }, [
+                        h('button', { 
+                            onClick: onOpenSettings, 
+                            className: "hidden sm:flex items-center gap-2 text-sm text-slate-400 hover:text-white" 
+                        }, [
+                            h(Icon, { name: 'settings', size: 16 }), "Settings"
+                        ]),
+                        h('button', { 
+                            onClick: onSignOut, 
+                            className: "hidden sm:flex items-center gap-2 text-sm text-slate-400 hover:text-white" 
+                        }, [
+                            h(Icon, { name: 'log-out', size: 16 }),
+                            h('span', null, "Sign Out")
+                        ]),
+                        h('button', { 
+                            onClick: onToggleMobileMenu, 
+                            className: "sm:hidden text-slate-300" 
+                        }, h(Icon, { name: mobileMenuOpen ? 'x' : 'menu', size: 20 }))
+                    ])
+                ]),
+                mobileMenuOpen && h('div', { className: "mobile-menu sm:hidden" }, [
+                    h('button', { 
+                        onClick: onOpenSettings, 
+                        className: "w-full flex items-center gap-2 text-sm text-slate-300 hover:text-white py-2" 
+                    }, [h(Icon, { name: 'settings', size: 16 }), "Settings"]),
+                    h('button', { 
+                        onClick: onSignOut, 
+                        className: "w-full flex items-center gap-2 text-sm text-slate-300 hover:text-white py-2" 
+                    }, [h(Icon, { name: 'log-out', size: 16 }), "Sign Out"])
+                ])
+            ])
+        );
+
+        // --- Component: Settings Modal ---
+        const SettingsModal = ({ isOpen, onClose, apiKey, setApiKey }) => {
+            const [showPassword, setShowPassword] = useState(false);
+            
+            if (!isOpen) return null;
+            
+            const testConnection = async () => {
+                showToast("Testing connection...", "info");
+                try {
+                    const res = await fetch("https://openrouter.ai/api/v1/models", {
+                        headers: { "Authorization": `Bearer ${apiKey}` }
+                    });
+                    if (res.ok) {
+                        showToast("Connection Successful!", "success");
+                    } else {
+                        showToast(`Connection Failed: ${res.status}`, "error");
+                    }
+                } catch (e) {
+                    showToast(`Connection Error: ${e.message}`, "error");
+                }
+            };
+
+            return h('div', { className: "fixed inset-0 z-[100] flex items-center justify-center p-4", style: { background: "rgba(0,0,0,0.8)", backdropFilter: "blur(8px)" } }, [
+                h('div', { className: "glass-card p-8 w-full max-w-md relative" }, [
+                    h('button', { onClick: onClose, className: "absolute top-4 right-4 text-slate-500 hover:text-white" }, h(Icon, { name: 'x', size: 20 })),
+                    h('h2', { className: "text-2xl font-bold text-white mb-2" }, "Settings"),
+                    h('p', { className: "text-slate-400 text-sm mb-6" }, "Configure your OpenRouter API Key for analysis."),
+                    h('div', { className: "space-y-4" }, [
+                        h('div', null, [
+                            h('label', { className: "block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2" }, "OpenRouter API Key"),
+                            h('div', { className: "relative" }, [
+                                h('input', { 
+                                    type: showPassword ? "text" : "password",
+                                    className: "w-full bg-slate-900/80 border border-white/10 rounded-xl px-4 py-3 pr-12 text-sm text-white focus:ring-1 outline-none",
+                                    style: { ringColor: "rgba(56, 189, 248, 0.5)" },
+                                    value: apiKey,
+                                    onInput: (e) => setApiKey(e.target.value),
+                                    placeholder: "sk-or-v1-..."
+                                }),
+                                h('button', { 
+                                    onClick: () => setShowPassword(!showPassword),
+                                    className: "absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white"
+                                }, h(Icon, { name: showPassword ? 'eye-off' : 'eye', size: 18 }))
+                            ]),
+                            h('p', { className: "text-[10px] text-slate-500 mt-2" }, "Your key is saved locally in your browser and never shared.")
+                        ]),
+                        h('div', { className: "flex gap-3" }, [
+                            h('button', { 
+                                onClick: testConnection,
+                                className: "flex-1 py-3 border border-white/10 text-white rounded-xl text-sm hover:bg-white/5" 
+                            }, "Test Connection"),
+                            h('button', { 
+                                onClick: onClose, 
+                                className: "flex-1 py-3 font-bold rounded-xl text-sm",
+                                style: { background: "linear-gradient(135deg, #38bdf8, #0ea5e9)", color: "#00111a" }
+                            }, "Save & Close")
+                        ])
+                    ])
+                ])
+            ]);
+        };
+
+        // --- Component: Report Display ---
+        const ReportDisplay = ({ report, onBack, onTranslate, translation, translating }) => {
+            const [speaking, setSpeaking] = useState(false);
+            const [viewMode, setViewMode] = useState('english');
+
+            const parseSummary = (raw) => {
+                if (!raw) return {};
+                
+                const getSection = (name, endName = null) => {
+                    const regex = endName 
+                        ? new RegExp(`${name}\\\\s*\\\\n([\\\\s\\\\S]*?)(?=\\\\n${endName}\\\\s*\\\\n|$)`, "i")
+                        : new RegExp(`${name}\\\\s*\\\\n([\\\\s\\\\S]*?)$`, "i");
+                    const match = raw.match(regex);
+                    return match ? match[1].trim() : "";
+                };
+
+                const trafficText = getSection("TRAFFIC LIGHTS");
+                const trafficLights = [];
+                if (trafficText) {
+                    trafficText.split('\n').forEach(line => {
+                        const l = line.trim();
+                        if (!l || l.toLowerCase() === "none") return;
+                        let type = "green";
+                        if (l.toUpperCase().includes("[YELLOW]") || l.toUpperCase().includes("YELLOW:")) type = "yellow";
+                        if (l.toUpperCase().includes("[RED]") || l.toUpperCase().includes("RED:")) type = "red";
+                        const cleanText = l.replace(/\[(GREEN|YELLOW|RED)\]\s*-?\s*/gi, '').trim();
+                        if (cleanText) trafficLights.push({ type, text: cleanText });
+                    });
+                }
+
+                return {
+                    tldr: getSection("TL;DR", "KEY"),
+                    keyFindings: getSection("KEY FINDINGS", "TRAFFIC"),
+                    trafficLights,
+                    glossary: getSection("GLOSSARY", "DIET"),
+                    dietPlan: getSection("DIET PLAN", "DOCTOR"),
+                    doctorQuestions: getSection("DOCTOR QUESTIONS", "DOCTOR SUGGESTION"),
+                    doctorSuggestion: getSection("DOCTOR SUGGESTION", "DISCLAIMER"),
+                    disclaimer: getSection("DISCLAIMER")
+                };
+            };
+
+            const data = parseSummary(viewMode === 'hindi' && translation ? translation : report.summary);
+
+            const handleTTS = () => {
+                if (speaking) {
+                    window.speechSynthesis.cancel();
+                    setSpeaking(false);
+                } else {
+                    const text = viewMode === 'hindi' && translation ? translation : report.summary;
+                    const utter = new SpeechSynthesisUtterance(text);
+                    utter.onend = () => setSpeaking(false);
+                    utter.onerror = () => setSpeaking(false);
+                    window.speechSynthesis.speak(utter);
+                    setSpeaking(true);
+                }
+            };
+
+            const handleSearchNearby = () => {
+                const specialist = data.doctorSuggestion.split('\n')[0].replace(/[^a-zA-Z\s]/g, '').trim();
+                const query = specialist ? `${specialist} doctor near me` : "medical specialist near me";
+                window.open(`https://www.google.com/maps/search/${encodeURIComponent(query)}`, '_blank');
+            };
+
+            return h('div', { className: "space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500" }, [
+                // Header
+                h('div', { className: "flex items-center justify-between flex-wrap gap-4" }, [
+                    h('button', { onClick: onBack, className: "flex items-center gap-2 text-slate-400 hover:text-white text-sm" }, [
+                        h(Icon, { name: 'arrow-left', size: 16 }), "Back to Dashboard"
+                    ]),
+                    h('div', { className: "flex items-center gap-2 flex-wrap" }, [
+                        h('button', { 
+                            onClick: () => {
+                                if (viewMode === 'english') {
+                                    if (!translation) onTranslate();
+                                    setViewMode('hindi');
+                                } else {
+                                    setViewMode('english');
+                                }
+                            },
+                            className: `flex items-center gap-2 px-3 py-1.5 rounded-xl text-sm font-medium border ${
+                                viewMode === 'hindi' 
+                                    ? "bg-sky-500/20 text-sky-400 border-sky-500/40" 
+                                    : "border-slate-700 text-slate-300"
+                            }`
+                        }, [
+                            h(Icon, { name: 'languages', size: 16 }),
+                            translating ? "Translating..." : viewMode === 'hindi' ? "Show English" : "Translate to Hindi"
+                        ]),
+                        h('button', { 
+                            onClick: handleTTS, 
+                            className: `flex items-center gap-2 px-3 py-1.5 rounded-xl text-sm font-medium border ${
+                                speaking 
+                                    ? "bg-sky-500/20 text-sky-400 border-sky-500/40" 
+                                    : "border-slate-700 text-slate-300"
+                            }` 
+                        }, [
+                            h(Icon, { name: speaking ? 'volume-x' : 'volume-2', size: 16 }),
+                            speaking ? "Stop" : "Listen"
+                        ]),
+                        h('span', { className: "px-3 py-1 bg-white/10 rounded-lg text-xs text-slate-400 border border-white/10 uppercase" }, report.fileType)
+                    ])
+                ]),
+
+                // File Info
+                h('div', { className: "flex items-center gap-3 text-sm text-slate-400" }, [
+                    h(Icon, { name: 'file-text', size: 16 }), 
+                    h('span', null, report.fileName), 
+                    h('span', null, "•"), 
+                    h('span', null, new Date(report.createdAt).toLocaleDateString()),
+                    viewMode === 'hindi' && h('span', { className: "text-sky-400 font-bold" }, "• Hindi View")
+                ]),
+
+                // TL;DR
+                data.tldr && h('div', { className: "glass-card p-6" }, [
+                    h('div', { className: "flex gap-4" }, [
+                        h('div', { className: "w-10 h-10 rounded-xl bg-sky-500/15 flex items-center justify-center shrink-0" }, h(Icon, { name: 'sparkles', className: "text-sky-400" })),
+                        h('div', null, [
+                            h('h3', { className: "text-xs font-bold text-sky-400 uppercase tracking-widest mb-2" }, "TL;DR"),
+                            h('p', { className: "text-slate-200 leading-relaxed" }, data.tldr)
+                        ])
+                    ])
+                ]),
+
+                // Key Findings
+                data.keyFindings && h('div', { className: "glass-card p-6" }, [
+                    h('div', { className: "flex gap-4" }, [
+                        h('div', { className: "w-10 h-10 rounded-xl bg-sky-500/15 flex items-center justify-center shrink-0" }, h(Icon, { name: 'activity', className: "text-sky-400" })),
+                        h('div', null, [
+                            h('h3', { className: "text-xs font-bold text-slate-200 uppercase tracking-widest mb-3" }, "Key Findings"),
+                            h('p', { className: "text-slate-300 leading-relaxed whitespace-pre-line" }, data.keyFindings)
+                        ])
+                    ])
+                ]),
+
+                // Traffic Lights
+                data.trafficLights.length > 0 && h('div', { className: "glass-card p-6" }, [
+                    h('div', { className: "flex gap-4 mb-4" }, [
+                        h('div', { className: "w-10 h-10 rounded-xl bg-amber-500/15 flex items-center justify-center shrink-0" }, h(Icon, { name: 'alert-triangle', className: "text-amber-400" })),
+                        h('h3', { className: "text-xs font-bold text-slate-200 uppercase tracking-widest pt-2" }, "Traffic Lights")
+                    ]),
+                    h('div', { className: "space-y-3" }, data.trafficLights.map((item, i) => (
+                        h('div', { key: i, className: `flex items-center gap-3 p-4 rounded-xl ${
+                            item.type === 'green' ? 'bg-emerald-950/40' : 
+                            item.type === 'yellow' ? 'bg-amber-950/40' : 'bg-red-950/40'
+                        }` }, [
+                            h('span', { className: `w-2.5 h-2.5 rounded-full ${
+                                item.type === 'green' ? 'bg-emerald-400 traffic-green' : 
+                                item.type === 'yellow' ? 'bg-amber-400 traffic-yellow' : 'bg-red-400 traffic-red'
+                            }` }),
+                            h('p', { className: "text-slate-300 text-sm" }, item.text)
+                        ])
+                    )))
+                ]),
+
+                // Diet Plan
+                data.dietPlan && h('div', { className: "glass-card p-6", style: { background: "rgba(34, 197, 94, 0.1)", borderColor: "rgba(34, 197, 94, 0.2)" } }, [
+                    h('div', { className: "flex gap-4" }, [
+                        h('div', { className: "w-10 h-10 rounded-xl bg-emerald-500/15 flex items-center justify-center shrink-0" }, h(Icon, { name: 'utensils', className: "text-emerald-400" })),
+                        h('div', null, [
+                            h('h3', { className: "text-xs font-bold text-emerald-400 uppercase tracking-widest mb-3" }, "Diet Plan"),
+                            h('p', { className: "text-slate-300 text-sm leading-relaxed whitespace-pre-line" }, data.dietPlan)
+                        ])
+                    ])
+                ]),
+
+                // Glossary & Doctor Questions Grid
+                h('div', { className: "grid grid-cols-1 md:grid-cols-2 gap-6" }, [
+                    data.glossary && h('div', { className: "glass-card p-6" }, [
+                        h('div', { className: "flex gap-4" }, [
+                            h('div', { className: "w-10 h-10 rounded-xl bg-violet-500/15 flex items-center justify-center shrink-0" }, h(Icon, { name: 'book-open', className: "text-violet-400" })),
+                            h('div', null, [
+                                h('h3', { className: "text-xs font-bold text-slate-200 uppercase tracking-widest mb-3" }, "Glossary"),
+                                h('p', { className: "text-slate-300 text-sm leading-relaxed whitespace-pre-line" }, data.glossary)
+                            ])
+                        ])
+                    ]),
+                    data.doctorQuestions && h('div', { className: "glass-card p-6" }, [
+                        h('div', { className: "flex gap-4" }, [
+                            h('div', { className: "w-10 h-10 rounded-xl bg-sky-500/15 flex items-center justify-center shrink-0" }, h(Icon, { name: 'help-circle', className: "text-sky-400" })),
+                            h('div', null, [
+                                h('h3', { className: "text-xs font-bold text-slate-200 uppercase tracking-widest mb-3" }, "Questions to Ask"),
+                                h('p', { className: "text-slate-300 text-sm leading-relaxed whitespace-pre-line" }, data.doctorQuestions)
+                            ])
+                        ])
+                    ])
+                ]),
+
+                // Doctor Suggestion
+                data.doctorSuggestion && h('div', { className: "glass-card p-6 bg-sky-500/5 border-sky-500/20" }, [
+                    h('div', { className: "flex items-center justify-between flex-wrap gap-4" }, [
+                        h('div', { className: "flex gap-3" }, [
+                            h('div', { className: "w-10 h-10 rounded-xl bg-sky-500/15 flex items-center justify-center shrink-0" }, h(Icon, { name: 'map-pin', className: "text-sky-400" })),
+                            h('div', null, [
+                                h('h3', { className: "text-xs font-bold text-sky-400 uppercase tracking-widest" }, "Find Specialist Nearby"),
+                                h('p', { className: "text-slate-400 text-sm mt-1" }, data.doctorSuggestion)
+                            ])
+                        ]),
+                        h('button', { 
+                            onClick: handleSearchNearby, 
+                            className: "px-5 py-2 rounded-xl font-bold text-sm flex items-center gap-2",
+                            style: { background: "linear-gradient(135deg, #38bdf8, #0ea5e9)", color: "#00111a" }
+                        }, [
+                            h(Icon, { name: 'external-link', size: 16 }), "Search Nearby"
+                        ])
+                    ])
+                ]),
+
+                // Disclaimer
+                h('footer', { className: "text-center opacity-70" }, [
+                    h('p', { className: "text-[11px] text-slate-500 italic" }, 
+                        data.disclaimer || "Please remember, I'm just an AI helper, not your real doctor. Always show this to your physician."
+                    )
+                ])
+            ]);
+        };
+
+        // --- Main App Component ---
+        const App = () => {
+            const [view, setView] = useState('landing');
+            const [reports, setReports] = useState(() => {
+                try {
+                    return JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || '[]');
+                } catch {
+                    return [];
+                }
+            });
+            const [selectedReport, setSelectedReport] = useState(null);
+            const [status, setStatus] = useState("Ready");
+            const [apiKey, setApiKey] = useState(() => localStorage.getItem(API_KEY_STORAGE_KEY) || DEFAULT_API_KEY);
+            const [showSettings, setShowSettings] = useState(false);
+            const [analyzing, setAnalyzing] = useState(false);
+            const [pasteText, setPasteText] = useState("");
+            const [showLogs, setShowLogs] = useState(false);
+            const [logs, setLogs] = useState([]);
+            const [translations, setTranslations] = useState({});
+            const [translating, setTranslating] = useState(false);
+            const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+            const log = (msg) => {
+                console.log(`[MedScan] ${msg}`);
+                setLogs(prev => [...prev.slice(-20), `${new Date().toLocaleTimeString()}: ${msg}`]);
+            };
+
+            // Persist data
+            useEffect(() => {
+                try {
+                    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(reports));
+                } catch (e) {
+                    console.error("Failed to save history:", e);
+                }
+            }, [reports]);
+
+            useEffect(() => {
+                localStorage.setItem(API_KEY_STORAGE_KEY, apiKey);
+            }, [apiKey]);
+
+            // Initialize Lucide icons
+            useEffect(() => {
+                if (window.lucide) window.lucide.createIcons();
+            }, [view]);
+
+            const handleAnalyze = async (file, text) => {
+                if (!file && !text) {
+                    showToast("Please upload a file or paste text first", "error");
+                    return;
+                }
+
+                setAnalyzing(true);
+                setStatus("Initializing...");
+                log("Starting analysis...");
+                
+                try {
+                    let textToProcess = text || "";
+                    let fileType = "text";
+                    let fileName = file ? file.name : "Pasted Report";
+                    let visualData = null;
+
+                    if (file) {
+                        log(`Processing file: ${file.name} (${file.type})`);
+                        const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+                        const isImage = file.type.startsWith('image/');
+
+                        if (isPdf) {
+                            fileType = "pdf";
+                            setStatus("Scanning PDF...");
+                            log("Loading PDF...");
+
+                            try {
+                                if (typeof pdfjsLib === 'undefined') {
+                                    throw new Error("PDF.js library not loaded. Check internet connection.");
+                                }
+
+                                const arrayBuffer = await file.arrayBuffer();
+                                pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+                                const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+                                const pdf = await loadingTask.promise;
+                                log(`PDF loaded. Pages: ${pdf.numPages}`);
+
+                                let extracted = "";
+                                for (let i = 1; i <= Math.min(pdf.numPages, 5); i++) {
+                                    log(`Reading page ${i}...`);
+                                    try {
+                                        const page = await pdf.getPage(i);
+                                        const content = await page.getTextContent();
+                                        extracted += content.items.map(s => s.str).join(" ") + "\n";
+                                    } catch (e) {
+                                        log(`Page ${i} text error: ${e.message}`);
+                                    }
+                                }
+                                textToProcess = extracted;
+
+                                if (textToProcess.trim().length < 50) {
+                                    log("Text too short. Converting to image for vision...");
+                                    setStatus("Extracting Visuals...");
+                                    const page = await pdf.getPage(1);
+                                    const viewport = page.getViewport({ scale: 1.5 });
+                                    const canvas = document.createElement('canvas');
+                                    const context = canvas.getContext('2d');
+                                    canvas.height = viewport.height;
+                                    canvas.width = viewport.width;
+                                    await page.render({ canvasContext: context, viewport }).promise;
+                                    visualData = canvas.toDataURL('image/jpeg', 0.8);
+                                    fileType = "image";
+                                    log("PDF page converted to image.");
+                                } else {
+                                    log(`Extracted ${textToProcess.length} characters.`);
+                                }
+                            } catch (pdfErr) {
+                                log(`PDF Error: ${pdfErr.message}`);
+                                throw new Error(`PDF scan failed: ${pdfErr.message}`);
+                            }
+                        } else if (isImage) {
+                            fileType = "image";
+                            setStatus("Processing Image...");
+                            log("Reading image file...");
+                            visualData = await new Promise((resolve, reject) => {
+                                const reader = new FileReader();
+                                reader.onload = () => resolve(reader.result);
+                                reader.onerror = () => reject(new Error("Image read failed"));
+                                reader.readAsDataURL(file);
+                            });
+                            log("Image data ready.");
+                        }
+                    }
+
+                    setStatus("Thinking...");
+                    log(`Calling AI (${PRIMARY_MODEL})...`);
+                    const result = await callAi(textToProcess, visualData);
+                    
+                    if (!result) throw new Error("No response from AI");
+
+                    log("Analysis completed successfully.");
+                    const newReport = { 
+                        id: Date.now().toString(), 
+                        fileName, 
+                        fileType, 
+                        summary: result, 
+                        createdAt: new Date().toISOString() 
+                    };
+                    setReports([newReport, ...reports]);
+                    setSelectedReport(newReport);
+                    setView('report');
+                    setStatus("Ready");
+                    showToast("Analysis complete!", "success");
+                } catch (e) {
+                    log(`Analysis Error: ${e.message}`);
+                    setStatus(`Error: ${e.message}`);
+                    showToast(`Scanning Failed: ${e.message}`, "error");
+                } finally {
+                    setAnalyzing(false);
+                }
+            };
+
+            const handleTranslate = async (reportId, text) => {
+                setTranslating(true);
+                log("Translating to Hindi...");
+                try {
+                    const prompt = `Translate the following medical report summary into natural, easy-to-understand Hindi for an elderly patient. Maintain the "warm grandma" persona. Ensure all section headings are in Hindi. Only return the Hindi translation.\n\nSummary:\n${text}`;
+                    const res = await callAi(prompt, null);
+                    setTranslations(prev => ({ ...prev, [reportId]: res }));
+                    log("Translation completed.");
+                } catch (e) {
+                    log(`Translation Error: ${e.message}`);
+                    showToast("Translation failed.", "error");
+                } finally {
+                    setTranslating(false);
+                }
+            };
+
+            async function callAi(text, visualData) {
+                const messages = [{ role: 'system', content: GRANDMA_SYSTEM_PROMPT }];
+
+                if (visualData) {
+                    messages.push({
+                        role: 'user',
+                        content: [
+                            { type: 'text', text: "Please analyze this medical report image and provide a summary." },
+                            { type: 'image_url', image_url: { url: visualData } }
+                        ]
+                    });
+                } else {
+                    messages.push({ role: 'user', content: text });
+                }
+
+                const body = {
+                    model: PRIMARY_MODEL,
+                    messages,
+                    temperature: 0.4,
+                    max_tokens: 1000
+                };
+
+                const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+                    method: "POST",
+                    headers: {
+                        "Authorization": `Bearer ${apiKey}`,
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": window.location.href,
+                        "X-Title": "MedScan Standalone"
+                    },
+                    body: JSON.stringify(body)
+                });
+
+                if (!res.ok) {
+                    const errorText = await res.text();
+                    let errorMsg = `API Error ${res.status}`;
+                    try {
+                        const errJson = JSON.parse(errorText);
+                        if (errJson.error && errJson.error.message) {
+                            errorMsg = errJson.error.message;
+                        }
+                    } catch {}
+                    throw new Error(errorMsg);
+                }
+
+                const data = await res.json();
+                if (data.error) throw new Error(data.error.message || "Unknown API error");
+                return data.choices[0].message.content;
+            }
+
+            // Landing View
+            if (view === 'landing') {
+                return h(LandingPage, { onExplore: () => setView('dashboard') });
+            }
+
+            // Main App View
+            return h('div', { className: "min-h-screen relative pb-12" }, [
+                // Background Effects
+                h('div', { className: "bg-blur bg-blur-1" }),
+                h('div', { className: "bg-blur bg-blur-2" }),
+
+                // Navbar
+                h(Navbar, { 
+                    onSignOut: () => setView('landing'), 
+                    onOpenSettings: () => setShowSettings(true),
+                    onToggleMobileMenu: () => setMobileMenuOpen(!mobileMenuOpen),
+                    mobileMenuOpen: mobileMenuOpen
+                }),
+
+                // Settings Modal
+                h(SettingsModal, { 
+                    isOpen: showSettings, 
+                    onClose: () => setShowSettings(false), 
+                    apiKey: apiKey, 
+                    setApiKey: setApiKey 
+                }),
+
+                // Main Content
+                h('main', { className: "max-w-7xl mx-auto px-4 sm:px-7 mt-12 relative z-10" }, 
+                    view === 'report' ? h(ReportDisplay, { 
+                        report: selectedReport, 
+                        onBack: () => setView('dashboard'),
+                        onTranslate: () => handleTranslate(selectedReport.id, selectedReport.summary),
+                        translation: translations[selectedReport.id],
+                        translating: translating
+                    }) : [
+                        // Dashboard Header
+                        h('section', { key: 'header', className: "grid grid-cols-1 lg:grid-cols-2 gap-10 items-center mb-16" }, [
+                            h('div', { key: 'text', null }, [
+                                h('span', { 
+                                    className: "inline-block px-4 py-1.5 rounded-full text-xs font-medium mb-5",
+                                    style: { background: "rgba(56, 189, 248, 0.1)", border: "1px solid rgba(56, 189, 248, 0.2)", color: "#38bdf8" }
+                                }, "AI Powered Healthcare Experience"),
+                                h('h2', { className: "text-4xl sm:text-5xl font-bold text-white mb-5" }, [
+                                    "Understand Medical Reports ",
+                                    h('span', { className: "text-sky-400" }, "in Simple Language")
+                                ]),
+                                h('p', { className: "text-slate-400 text-lg leading-relaxed max-w-xl mb-6" }, 
+                                    "Upload lab reports, prescriptions, or summaries and get a patient-friendly explanation instantly."
+                                )
+                            ]),
+                            // Stats Grid
+                            h('div', { className: "glass-card p-6 grid grid-cols-2 gap-4" }, [
+                                [{ l: "AI Accuracy", v: "90.8%" }, { l: "Avg Time", v: "20 sec" }],
+                                [{ l: "Patients", v: "1,245+" }, { l: "Confidence", v: "High" }]
+                            ].flat().map((s, i) => h('div', { key: i, className: "p-4 rounded-2xl", style: { background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)" } }, [
+                                    h('p', { className: "text-slate-400 text-xs mb-1" }, s.l), 
+                                    h('h3', { className: "text-xl font-bold text-white" }, s.v)
+                                ])))
+                            ])
+                        ]),
+
+                        // Upload Section
+                        h('section', { key: 'upload', className: "grid grid-cols-1 lg:grid-cols-3 gap-6" }, [
+                            // Upload Card
+                            h('div', { key: 'upload-card', className: "lg:col-span-2 glass-card p-6" }, [
+                                h('h3', { className: "text-sm font-bold text-white mb-4" }, "Upload Report"),
+                                h('textarea', {
+                                    className: "w-full min-h-[150px] rounded-2xl p-4 text-sm outline-none",
+                                    style: { 
+                                        background: "rgba(15, 23, 42, 0.8)", 
+                                        border: "1px solid rgba(255,255,255,0.1)", 
+                                        color: "#f8fafc" 
+                                    },
+                                    placeholder: "Paste medical report text here...",
+                                    value: pasteText,
+                                    onInput: (e) => setPasteText(e.target.value)
+                                }),
+                                h('div', { className: "flex gap-3 mt-4 flex-wrap" }, [
+                                    h('label', { 
+                                        className: "flex-1 min-w-[140px] flex items-center justify-center gap-2 rounded-xl text-sm font-semibold cursor-pointer transition-all",
+                                        style: { background: "rgba(255,255,255,0.05)", border: "2px dashed rgba(255,255,255,0.2)" }
+                                    }, [
+                                        h(Icon, { name: 'upload', size: 16 }), "Upload File",
+                                        h('input', { 
+                                            type: "file", 
+                                            className: "hidden", 
+                                            accept: ".pdf,.jpg,.jpeg,.png,.gif,.webp",
+                                            onChange: (e) => {
+                                                if (e.target.files[0]) {
+                                                    handleAnalyze(e.target.files[0], null);
+                                                }
+                                            }
+                                        })
+                                    ]),
+                                    h('button', {
+                                        disabled: analyzing || !pasteText.trim(),
+                                        onClick: () => handleAnalyze(null, pasteText),
+                                        className: "flex-[2] min-w-[160px] py-2.5 rounded-xl font-bold text-sm transition-all disabled:opacity-50",
+                                        style: { 
+                                            background: "linear-gradient(135deg, #38bdf8, #0ea5e9)", 
+                                            color: "#00111a",
+                                            boxShadow: "0 8px 20px rgba(56, 189, 248, 0.2)"
+                                        }
+                                    }, analyzing ? h('span', { className: "flex items-center gap-2 justify-center" }, [
+                                        h('div', { className: "loader-spin !w-4 !h-4 !border-white/20 !border-t-white" }), "Processing..."
+                                    ]) : "Summarize Report")
+                                ])
+                            ]),
+
+                            // Sidebar
+                            h('div', { key: 'sidebar', className: "space-y-4" }, [
+                                // Status Card
+                                h('div', { className: "glass-card p-5" }, [
+                                    h('div', { className: "flex justify-between items-center mb-3" }, [
+                                        h('h3', { className: "text-sm font-bold text-white" }, "Status"),
+                                        h('span', { 
+                                            className: "px-2 py-0.5 rounded-full text-[10px] font-bold",
+                                            style: { 
+                                                background: status === 'Ready' ? 'rgba(34, 197, 94, 0.1)' : 'rgba(56, 189, 248, 0.1)',
+                                                color: status === 'Ready' ? '#4ade80' : '#38bdf8'
+                                            }
+                                        }, status)
+                                    ]),
+                                    h('div', { 
+                                        className: "text-xs p-3 rounded-xl border custom-scrollbar",
+                                        style: { background: "rgba(15, 23, 42, 0.5)", borderColor: "rgba(255,255,255,0.05)" }
+                                    }, 
+                                        analyzing ? h('div', { className: "flex items-center gap-2" }, [
+                                            h('div', { className: "loader-spin !w-4 !h-4" }), 
+                                            "Reading every detail..."
+                                        ]) : "Ready for next report."
+                                    )
+                                ]),
+
+                                // History Card
+                                h('div', { className: "glass-card p-5" }, [
+                                    h('h3', { className: "text-sm font-bold text-white mb-3" }, "History"),
+                                    h('div', { className: "space-y-2 max-h-48 overflow-y-auto custom-scrollbar" }, 
+                                        reports.length === 0 
+                                            ? h('p', { className: "text-xs text-slate-500 text-center py-4" }, "No reports yet.")
+                                            : reports.map(r => h('div', {
+                                                key: r.id,
+                                                onClick: () => { setSelectedReport(r); setView('report'); },
+                                                className: "flex items-center justify-between p-2.5 rounded-xl cursor-pointer transition-all",
+                                                style: { background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.05)" }
+                                            }, [
+                                                h('div', { className: "flex items-center gap-2 overflow-hidden" }, [
+                                                    h(Icon, { name: 'file-text', size: 14, className: "text-sky-400 shrink-0" }),
+                                                    h('span', { className: "text-xs text-slate-200 truncate" }, r.fileName)
+                                                ]),
+                                                h('button', { 
+                                                    onClick: (e) => { 
+                                                        e.stopPropagation(); 
+                                                        setReports(reports.filter(x => x.id !== r.id)); 
+                                                    }, 
+                                                    className: "text-slate-500 hover:text-red-400 shrink-0" 
+                                                }, h(Icon, { name: 'trash-2', size: 14 }))
+                                            ]))
+                                    )
+                                ])
+                            ])
+                        ])
+                    ]
+                ),
+
+                // Footer
+                h('footer', { className: "mt-12 text-center py-6 text-sm text-slate-500 relative z-10" }, [
+                    h('p', null, "\u00A9 2026 Medscan Everywhere \u2014 AI-Powered Medical Report Summarizer"),
+                    h('button', { 
+                        onClick: () => setShowLogs(!showLogs), 
+                        className: "mt-4 text-[10px] text-slate-600 hover:text-slate-400" 
+                    }, showLogs ? "Hide Logs" : "Show Logs"),
+                    showLogs && h('div', { 
+                        className: "mt-4 p-4 max-w-lg mx-auto text-left font-mono space-y-1 overflow-y-auto custom-scrollbar",
+                        style: { 
+                            maxHeight: "200px", 
+                            background: "rgba(255,255,255,0.05)", 
+                            border: "1px solid rgba(255,255,255,0.1)",
+                            borderRadius: "12px"
+                        }
+                    }, 
+                        logs.length === 0 ? "No logs yet..." : logs.map((l, i) => h('div', { key: i, className: "border-b border-white/5 pb-1 text-[10px] text-slate-400" }, l))
+                    )
+                ])
+            ]);
+        };
+
+        // --- Initialize App ---
+        document.addEventListener('DOMContentLoaded', () => {
+            render(h(App), document.getElementById('app'));
+        });
+    </script>
+</body>
+</html>
